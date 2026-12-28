@@ -1,0 +1,6 @@
+{
+  "name": "Avighna Travels",
+  "description": "Reliable intercity one-way cabs, round-trip packages, airport transfers, and outstation taxi bookings across South India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
