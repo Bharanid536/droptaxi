@@ -13,14 +13,20 @@ import fleetSedanImg from '../assets/images/fleet_ac_sedan_1798282964353.jpg';
 import fleetSuvImg from '../assets/images/fleet_ac_suv_1798282964879.jpg';
 import fleetInnovaImg from '../assets/images/fleet_innova_crysta_1798282965685.jpg';
 import fleetTempoImg from '../assets/images/fleet_tempo_traveller_1798282965399.jpg';
+import heroHighwayImg from '../assets/images/hero_night_highway_1798263247639.jpg';
+import bangaloreHighwayImg from '../assets/images/route_bangalore_highway_1798263248090.jpg';
+import pondicherryCoastImg from '../assets/images/route_pondicherry_coast_1798263248972.jpg';
+import ootyHillsImg from '../assets/images/route_ooty_hills_1798263246276.jpg';
+import maduraiHeritageImg from '../assets/images/route_madurai_heritage_1798263248012.jpg';
+import coimbatoreGhatsImg from '../assets/images/route_coimbatore_ghats_1798263249341.jpg';
 
 export const TRAVEL_IMAGES = {
-  heroHighway: '/src/assets/images/hero_night_highway_1798263247639.jpg',
-  bangaloreHighway: '/src/assets/images/route_bangalore_highway_1798263248090.jpg',
-  pondicherryCoast: '/src/assets/images/route_pondicherry_coast_1798263248972.jpg',
-  ootyHills: '/src/assets/images/route_ooty_hills_1798263246276.jpg',
-  maduraiHeritage: '/src/assets/images/route_madurai_heritage_1798263248012.jpg',
-  coimbatoreGhats: '/src/assets/images/route_coimbatore_ghats_1798263249341.jpg',
+  heroHighway: heroHighwayImg,
+  bangaloreHighway: bangaloreHighwayImg,
+  pondicherryCoast: pondicherryCoastImg,
+  ootyHills: ootyHillsImg,
+  maduraiHeritage: maduraiHeritageImg,
+  coimbatoreGhats: coimbatoreGhatsImg,
 };
 
 export const CONTACT_INFO = {

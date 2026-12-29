@@ -7,6 +7,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   base: '/droptaxi/',
   return {
+    base: '/droptaxi/',
     plugins: [
       react(),
       tailwindcss(),
