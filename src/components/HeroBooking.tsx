@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
 import {
   ArrowLeftRight,
   Award,
@@ -52,9 +53,15 @@ export interface HeroPrefillSignal {
 
 interface HeroBookingProps {
   activeTab: TripType;
+  detectedCity?: string | null;
   prefillSignal: HeroPrefillSignal | null;
+  authUser: User | null;
+  hasGmailToken: boolean;
+  isSigningIn: boolean;
+  onGoogleSignIn: () => Promise<{ user: User; accessToken: string } | null>;
   onTabChange: (tab: TripType) => void;
   onBookingConfirmed: (booking: BookingRecord) => void;
+  onBookingUpdated: (booking: BookingRecord) => void;
   onStatusChange: (bookingId: string, status: TripStatus) => void;
   onTrackTrip?: (bookingId: string) => void;
 }
@@ -163,14 +170,22 @@ function AnimatedStatValue({
 
 export function HeroBooking({
   activeTab,
+  detectedCity,
   prefillSignal,
+  authUser,
+  hasGmailToken,
+  isSigningIn,
+  onGoogleSignIn,
   onTabChange,
   onBookingConfirmed,
+  onBookingUpdated,
   onStatusChange,
   onTrackTrip,
 }: HeroBookingProps) {
   const [pickup, setPickup] = useState('Chennai');
   const [drop, setDrop] = useState('Bangalore');
+  const hasUserChangedPickupRef = useRef(false);
+  const appliedDetectedCityRef = useRef<string | null>(null);
   const [airportDirection, setAirportDirection] = useState<'to-airport' | 'from-airport'>('from-airport');
   const [terminalId, setTerminalId] = useState(AIRPORT_TERMINALS[0].id);
   const [flightNumber, setFlightNumber] = useState('');
@@ -239,11 +254,30 @@ export function HeroBooking({
     return () => window.clearTimeout(timer);
   }, [isSearchingInline, searchVersion]);
 
+  // Apply browser-detected pickup city once on initial load if the user hasn't picked one manually
+  useEffect(() => {
+    if (!detectedCity) return;
+    if (appliedDetectedCityRef.current === detectedCity) return;
+    if (hasUserChangedPickupRef.current) return;
+    appliedDetectedCityRef.current = detectedCity;
+    setPickup(detectedCity);
+    setDrop((currentDrop) =>
+      currentDrop.toLowerCase() === detectedCity.toLowerCase()
+        ? detectedCity.toLowerCase() === 'chennai'
+          ? 'Bangalore'
+          : 'Chennai'
+        : currentDrop
+    );
+  }, [detectedCity]);
+
   // Sync widget inputs whenever user clicks "Book Now" on a Route, Popular Place, or Fleet card
   useEffect(() => {
     if (!prefillSignal) return;
     setFormError('');
-    if (prefillSignal.pickup) setPickup(prefillSignal.pickup);
+    if (prefillSignal.pickup) {
+      hasUserChangedPickupRef.current = true;
+      setPickup(prefillSignal.pickup);
+    }
     if (prefillSignal.drop) setDrop(prefillSignal.drop);
     if (prefillSignal.preselectedVehicleId) {
       setPreferredVehicleId(prefillSignal.preselectedVehicleId);
@@ -329,6 +363,7 @@ export function HeroBooking({
 
   const handleSwapCities = () => {
     setFormError('');
+    hasUserChangedPickupRef.current = true;
     setPickup(drop);
     setDrop(pickup);
   };
@@ -600,6 +635,7 @@ export function HeroBooking({
                           value={pickup}
                           onChange={(e) => {
                             setFormError('');
+                            hasUserChangedPickupRef.current = true;
                             setPickup(e.target.value);
                           }}
                           className="h-12 w-full rounded-xl border border-slate-200 bg-white pl-9 pr-4 text-[13.5px] font-medium text-[#0b1428] focus:border-[#0b1428] focus:outline-none"
@@ -862,8 +898,13 @@ export function HeroBooking({
                 isSearching={isSearchingInline}
                 searchVersion={searchVersion}
                 preselectedVehicleId={preferredVehicleId}
+                authUser={authUser}
+                hasGmailToken={hasGmailToken}
+                isSigningIn={isSigningIn}
+                onGoogleSignIn={onGoogleSignIn}
                 onClose={() => setResultsOpen(false)}
                 onBookingConfirmed={onBookingConfirmed}
+                onBookingUpdated={onBookingUpdated}
                 onStatusChange={onStatusChange}
                 onOpenTracker={onTrackTrip}
               />

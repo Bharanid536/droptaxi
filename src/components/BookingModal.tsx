@@ -31,19 +31,17 @@ import {
   validateIndianPhone,
 } from '../services/fareEngine';
 import {
-  TRIP_STATUS_STEPS,
   type BookingDraft,
   type BookingRecord,
   type CabSearchOption,
   type TripStatus,
 } from '../types/travel';
-import { TripStatusTracker } from './TripStatusTracker';
 
 interface BookingModalProps {
   draft: BookingDraft | null;
   onClose: () => void;
   onConfirm: (booking: BookingRecord) => void;
-  onStatusChange: (bookingId: string, status: TripStatus) => void;
+  onStatusChange?: (bookingId: string, status: TripStatus) => void;
 }
 
 const TRIP_TYPE_LABELS: Record<BookingDraft['tripType'], string> = {
@@ -57,7 +55,6 @@ export function BookingModal({
   draft,
   onClose,
   onConfirm,
-  onStatusChange,
 }: BookingModalProps) {
   const [cabOptions, setCabOptions] = useState<CabSearchOption[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -228,19 +225,6 @@ export function BookingModal({
     }
   };
 
-  const handleAdvanceConfirmedStatus = () => {
-    if (!confirmedBooking || confirmedBooking.status === 'Cancelled') return;
-    const currentIdx = TRIP_STATUS_STEPS.indexOf(confirmedBooking.status);
-    if (currentIdx < 0 || currentIdx >= TRIP_STATUS_STEPS.length - 1) return;
-    const nextStatus = TRIP_STATUS_STEPS[currentIdx + 1];
-    onStatusChange(confirmedBooking.id, nextStatus);
-    setConfirmedBooking({
-      ...confirmedBooking,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    });
-  };
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#070d1b]/70 p-4 backdrop-blur-xs"
@@ -323,29 +307,9 @@ export function BookingModal({
               </p>
             </div>
 
-            {/* Trip Status Tracker */}
-            <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 px-4 py-4">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold tracking-[0.08em] text-slate-500 uppercase">
-                  Live Trip Status
-                </span>
-                {confirmedBooking.status !== 'Completed' &&
-                  confirmedBooking.status !== 'Cancelled' && (
-                    <button
-                      type="button"
-                      onClick={handleAdvanceConfirmedStatus}
-                      className="text-[11.5px] font-bold text-[#b45309] hover:text-[#92400e] cursor-pointer"
-                    >
-                      Simulate next step
-                    </button>
-                  )}
-              </div>
-              <TripStatusTracker status={confirmedBooking.status} />
-            </div>
-
             {/* Full Fare & Booking Summary */}
-            <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 text-[13.5px]">
-              <div className="grid grid-cols-2 gap-3 pb-3 border-b border-slate-100">
+            <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-[13.5px]">
+              <div className="grid grid-cols-1 gap-3 pb-3 border-b border-slate-100 sm:grid-cols-3">
                 <div>
                   <div className="text-[10.5px] font-bold text-slate-400 uppercase">Vehicle</div>
                   <div className="mt-0.5 font-semibold text-[#0b1428]">
@@ -353,6 +317,22 @@ export function BookingModal({
                   </div>
                   <div className="text-[11.5px] text-slate-500">
                     {confirmedBooking.vehicle.models}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] font-bold text-slate-400 uppercase">
+                    Route &amp; Time
+                  </div>
+                  <div className="mt-0.5 font-semibold text-[#0b1428]">
+                    {confirmedBooking.pickup} →{' '}
+                    {confirmedBooking.tripType === 'local'
+                      ? confirmedBooking.localPackage || confirmedBooking.drop
+                      : confirmedBooking.drop}
+                  </div>
+                  <div className="text-[11.5px] text-slate-500 tabular-nums">
+                    {confirmedBooking.pickupDate}
+                    {confirmedBooking.returnDate ? ` → ${confirmedBooking.returnDate}` : ''} at{' '}
+                    {confirmedBooking.pickupTime}
                   </div>
                 </div>
                 <div>

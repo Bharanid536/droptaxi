@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Briefcase, Check, Snowflake, Users } from 'lucide-react';
+import { getVehiclePricing } from '../config/fleetPricing';
 import { FLEET, SERVICES } from '../data/travelData';
 import { formatINR } from '../services/fareEngine';
 import type { FleetVehicle, TripType } from '../types/travel';
@@ -139,7 +140,9 @@ export function ServicesFleetSection({
           </Reveal>
 
           <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {FLEET.map((car, idx) => (
+            {FLEET.map((car, idx) => {
+              const pricing = getVehiclePricing(car.id);
+              return (
               <Reveal key={car.id} delayMs={idx * 65}>
                 <article className="group flex h-full flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 hover:border-slate-300 hover:shadow-[0_14px_30px_-18px_rgba(11,20,40,0.18)]">
                   <div>
@@ -196,7 +199,7 @@ export function ServicesFleetSection({
                             aria-hidden="true"
                           />
                           <span className="pointer-events-none absolute bottom-2 left-2.5 inline-flex items-center rounded-md bg-[#0b1428]/82 px-2 py-0.5 text-[10px] font-bold tracking-[0.04em] text-white shadow-sm backdrop-blur-[2px] tabular-nums">
-                            {formatINR(car.roundTripPerKm)}/km round-trip
+                            {formatINR(pricing.roundTripPerKm)}/km round-trip
                           </span>
                         </>
                       )}
@@ -228,7 +231,7 @@ export function ServicesFleetSection({
                         One-way rate
                       </div>
                       <div className="font-display text-[19px] font-extrabold text-[#0b1428] tabular-nums">
-                        {formatINR(car.oneWayPerKm)}
+                        {formatINR(pricing.oneWayPerKm)}
                         <span className="text-xs font-medium text-slate-500">/km</span>
                       </div>
                     </div>
@@ -242,7 +245,8 @@ export function ServicesFleetSection({
                   </div>
                 </article>
               </Reveal>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

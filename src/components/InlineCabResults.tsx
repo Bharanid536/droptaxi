@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
 import {
+  AlertCircle,
   ArrowRight,
   Briefcase,
   Calendar,
   Car,
   CheckCircle2,
   Clock,
+  Database,
   Info,
+  Loader2,
+  Mail,
   MessageCircle,
   Moon,
-  Navigation,
   Phone,
   Plane,
   ShieldCheck,
@@ -28,24 +32,47 @@ import {
   formatINR,
   validateIndianPhone,
 } from '../services/fareEngine';
+import { clearAccessToken, getAccessToken } from '../services/firebase';
 import {
-  TRIP_STATUS_STEPS,
+  saveBookingToFirestore,
+  updateBookingEmailStatusInFirestore,
+} from '../services/firestoreBookings';
+import {
+  GmailAuthError,
+  isValidEmailAddress,
+  sendBookingSummaryEmail,
+} from '../services/gmailService';
+import {
   type BookingDraft,
   type BookingRecord,
   type TravellerEntry,
   type TripStatus,
 } from '../types/travel';
-import { TripStatusTracker } from './TripStatusTracker';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface InlineCabResultsProps {
   draft: BookingDraft;
   isSearching: boolean;
   searchVersion: number;
   preselectedVehicleId?: string;
+  authUser: User | null;
+  hasGmailToken: boolean;
+  isSigningIn: boolean;
+  onGoogleSignIn: () => Promise<{ user: User; accessToken: string } | null>;
   onClose: () => void;
   onBookingConfirmed: (booking: BookingRecord) => void;
+  onBookingUpdated: (booking: BookingRecord) => void;
   onStatusChange: (bookingId: string, status: TripStatus) => void;
   onOpenTracker?: (bookingId: string) => void;
+}
+
+interface PendingConfirmPayload {
+  primaryName: string;
+  primaryAge: string;
+  primaryPhone: string;
+  clientEmail: string;
+  normalizedTravellers: TravellerEntry[];
+  shouldSendEmail: boolean;
 }
 
 const TRIP_TYPE_LABELS: Record<BookingDraft['tripType'], string> = {
@@ -60,10 +87,14 @@ export function InlineCabResults({
   isSearching,
   searchVersion,
   preselectedVehicleId,
+  authUser,
+  hasGmailToken,
+  isSigningIn,
+  onGoogleSignIn,
   onClose,
   onBookingConfirmed,
+  onBookingUpdated,
   onStatusChange,
-  onOpenTracker,
 }: InlineCabResultsProps) {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(
     preselectedVehicleId || 'sedan'
@@ -72,17 +103,41 @@ export function InlineCabResults({
   const [travellers, setTravellers] = useState<TravellerEntry[]>([
     { name: '', age: '', phone: '' },
   ]);
+  const [clientEmail, setClientEmail] = useState<string>(authUser?.email ?? '');
+  const [sendEmailOnConfirm, setSendEmailOnConfirm] = useState<boolean>(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSendingPostEmail, setIsSendingPostEmail] = useState(false);
   const [error, setError] = useState('');
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmPayload | null>(null);
   const [confirmedBooking, setConfirmedBooking] = useState<BookingRecord | null>(null);
+  const [postBookingEmailInput, setPostBookingEmailInput] = useState('');
+  const [cloudNotice, setCloudNotice] = useState<{
+    state: 'idle' | 'saving' | 'saved' | 'error' | 'local';
+    message?: string;
+  }>({ state: 'idle' });
+  const [emailNotice, setEmailNotice] = useState<{
+    state: 'idle' | 'sending' | 'sent' | 'error' | 'needs-auth';
+    recipient?: string;
+    message?: string;
+  }>({ state: 'idle' });
   const [autoDispatchTriggered, setAutoDispatchTriggered] = useState(false);
 
   const cabOptions = useMemo(() => buildCabSearchOptions(draft), [draft]);
 
+  // Pre-fill client email from signed-in Google account when empty
+  useEffect(() => {
+    if (authUser?.email && !clientEmail.trim()) {
+      setClientEmail(authUser.email);
+    }
+  }, [authUser?.email, clientEmail]);
+
   // Reset confirmation view whenever user clicks "Search Cabs" again
   useEffect(() => {
     setConfirmedBooking(null);
+    setPendingConfirm(null);
     setAutoDispatchTriggered(false);
+    setCloudNotice({ state: 'idle' });
+    setEmailNotice({ state: 'idle' });
     setError('');
     if (
       preselectedVehicleId &&
@@ -141,6 +196,177 @@ export function InlineCabResults({
     );
   };
 
+  const finalizeBooking = async (
+    payload: PendingConfirmPayload,
+    explicitUser?: User | null,
+    explicitToken?: string | null
+  ) => {
+    setIsSubmitting(true);
+    setPendingConfirm(null);
+    const activeUser = explicitUser ?? authUser;
+    const activeToken = explicitToken ?? getAccessToken();
+
+    try {
+      const targetEmail = payload.clientEmail.trim();
+      const willAttemptEmail =
+        payload.shouldSendEmail && Boolean(targetEmail) && Boolean(activeToken);
+
+      // Save synchronously inside gesture so new-tab WhatsApp dispatch isn't blocked
+      const initialRecord = createBookingRecordSync(
+        draft,
+        selectedOption.vehicle,
+        selectedOption.fare,
+        {
+          name: payload.primaryName,
+          age: payload.primaryAge || undefined,
+          phone: payload.primaryPhone,
+          email: targetEmail || undefined,
+          pickupAddress: draft.pickup,
+        },
+        passengerCount,
+        payload.normalizedTravellers
+      );
+
+      let workingRecord: BookingRecord = {
+        ...initialRecord,
+        emailStatus: willAttemptEmail ? 'pending' : 'skipped',
+        emailRecipient: targetEmail || undefined,
+      };
+
+      const whatsappUrl = buildBookingWhatsAppUrl(workingRecord);
+      const launched = triggerWhatsAppNewTab(whatsappUrl);
+      setAutoDispatchTriggered(launched);
+
+      onBookingConfirmed(workingRecord);
+      setConfirmedBooking(workingRecord);
+      setPostBookingEmailInput(targetEmail);
+      setTravellers(
+        Array.from({ length: passengerCount }, () => ({ name: '', age: '', phone: '' }))
+      );
+
+      // 1. Persist customer booking securely in Cloud Firestore when signed in
+      if (activeUser && activeUser.emailVerified) {
+        setCloudNotice({ state: 'saving' });
+        try {
+          workingRecord = await saveBookingToFirestore(
+            workingRecord,
+            activeUser,
+            willAttemptEmail ? 'pending' : 'skipped',
+            targetEmail || undefined
+          );
+          setCloudNotice({
+            state: 'saved',
+            message: 'Securely recorded in cloud database',
+          });
+          setConfirmedBooking(workingRecord);
+          onBookingUpdated(workingRecord);
+        } catch (err) {
+          console.error('Cloud booking save failed:', err);
+          setCloudNotice({
+            state: 'error',
+            message:
+              'Saved on this device, but cloud sync failed. You can retry after signing in.',
+          });
+        }
+      } else {
+        setCloudNotice({
+          state: 'local',
+          message: 'Saved locally — sign in with Google to record externally in the cloud.',
+        });
+      }
+
+      // 2. Automatically dispatch detailed booking summary email via Gmail API
+      if (payload.shouldSendEmail && targetEmail) {
+        if (!activeToken) {
+          setEmailNotice({
+            state: 'needs-auth',
+            recipient: targetEmail,
+            message:
+              'Connect Google with Gmail permission to send the detailed summary email.',
+          });
+          workingRecord = {
+            ...workingRecord,
+            emailStatus: 'skipped',
+            emailRecipient: targetEmail,
+          };
+          setConfirmedBooking(workingRecord);
+          onBookingUpdated(workingRecord);
+        } else {
+          setEmailNotice({ state: 'sending', recipient: targetEmail });
+          try {
+            const { messageId } = await sendBookingSummaryEmail({
+              booking: workingRecord,
+              recipientEmail: targetEmail,
+              accessToken: activeToken,
+            });
+            workingRecord = {
+              ...workingRecord,
+              emailStatus: 'sent',
+              emailRecipient: targetEmail,
+              emailMessageId: messageId,
+              emailError: undefined,
+            };
+            setEmailNotice({
+              state: 'sent',
+              recipient: targetEmail,
+              message: `Booking summary email sent to ${targetEmail}`,
+            });
+            setConfirmedBooking(workingRecord);
+            onBookingUpdated(workingRecord);
+            if (workingRecord.syncedToCloud && activeUser) {
+              try {
+                await updateBookingEmailStatusInFirestore(workingRecord.id, 'sent', {
+                  emailRecipient: targetEmail,
+                  emailMessageId: messageId,
+                });
+              } catch (syncErr) {
+                console.error('Failed to update email status in Firestore:', syncErr);
+              }
+            }
+          } catch (err) {
+            if (err instanceof GmailAuthError) {
+              clearAccessToken();
+              setEmailNotice({
+                state: 'needs-auth',
+                recipient: targetEmail,
+                message: err.message,
+              });
+            } else {
+              const message =
+                err instanceof Error ? err.message : 'Unable to send booking summary email.';
+              setEmailNotice({
+                state: 'error',
+                recipient: targetEmail,
+                message,
+              });
+            }
+            workingRecord = {
+              ...workingRecord,
+              emailStatus: 'failed',
+              emailRecipient: targetEmail,
+              emailError: err instanceof Error ? err.message : 'Send failed',
+            };
+            setConfirmedBooking(workingRecord);
+            onBookingUpdated(workingRecord);
+            if (workingRecord.syncedToCloud && activeUser) {
+              try {
+                await updateBookingEmailStatusInFirestore(workingRecord.id, 'failed', {
+                  emailRecipient: targetEmail,
+                });
+              } catch (syncErr) {
+                console.error('Failed to update email failure status in Firestore:', syncErr);
+              }
+            }
+          }
+        }
+      } else {
+        setEmailNotice({ state: 'idle' });
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleConfirmCab = (e: FormEvent) => {
     e.preventDefault();
     setError('');
@@ -149,6 +375,7 @@ export function InlineCabResults({
     const primaryName = (primary.name ?? '').trim();
     const primaryAge = (primary.age ?? '').trim();
     const primaryPhoneRaw = (primary.phone ?? '').trim();
+    const trimmedEmail = clientEmail.trim();
 
     if (primaryName.length < 2) {
       setError('Please enter Passenger 1 full name.');
@@ -167,6 +394,18 @@ export function InlineCabResults({
     if (!phoneCheck.valid) {
       setError(
         'Enter a valid 10-digit Indian mobile number for Passenger 1 (e.g. +91 98400 12345).'
+      );
+      return;
+    }
+
+    if (trimmedEmail && !isValidEmailAddress(trimmedEmail)) {
+      setError('Please enter a valid client email address (e.g. name@example.com).');
+      return;
+    }
+
+    if (sendEmailOnConfirm && hasGmailToken && !trimmedEmail) {
+      setError(
+        'Please enter a client email address to receive the booking summary email, or uncheck email confirmation.'
       );
       return;
     }
@@ -192,7 +431,9 @@ export function InlineCabResults({
       } else if (rawPhone) {
         const secCheck = validateIndianPhone(rawPhone);
         if (!secCheck.valid) {
-          setError(`Enter a valid 10-digit mobile number for Passenger ${i + 1}, or leave blank.`);
+          setError(
+            `Enter a valid 10-digit mobile number for Passenger ${i + 1}, or leave blank.`
+          );
           return;
         }
         normalizedPhone = secCheck.normalized;
@@ -205,48 +446,129 @@ export function InlineCabResults({
       });
     }
 
-    setIsSubmitting(true);
-    try {
-      // Save synchronously inside click gesture so new-tab WhatsApp dispatch isn't blocked
-      const saved = createBookingRecordSync(
-        draft,
-        selectedOption.vehicle,
-        selectedOption.fare,
-        {
-          name: primaryName,
-          age: primaryAge || undefined,
-          phone: phoneCheck.normalized,
-          pickupAddress: draft.pickup,
-        },
-        passengerCount,
-        normalizedTravellers
-      );
+    const payload: PendingConfirmPayload = {
+      primaryName,
+      primaryAge,
+      primaryPhone: phoneCheck.normalized,
+      clientEmail: trimmedEmail,
+      normalizedTravellers,
+      shouldSendEmail: sendEmailOnConfirm && Boolean(trimmedEmail),
+    };
 
-      const whatsappUrl = buildBookingWhatsAppUrl(saved);
-      const launched = triggerWhatsAppNewTab(whatsappUrl);
-      setAutoDispatchTriggered(launched);
-
-      onBookingConfirmed(saved);
-      setConfirmedBooking(saved);
-      setTravellers(
-        Array.from({ length: passengerCount }, () => ({ name: '', age: '', phone: '' }))
-      );
-    } finally {
-      setIsSubmitting(false);
+    // Show explicit user confirmation before sending email via Gmail on the user's behalf
+    if (payload.shouldSendEmail && hasGmailToken && authUser) {
+      setPendingConfirm(payload);
+      return;
     }
+
+    void finalizeBooking(payload);
   };
 
-  const handleAdvanceStatus = () => {
-    if (!confirmedBooking || confirmedBooking.status === 'Cancelled') return;
-    const idx = TRIP_STATUS_STEPS.indexOf(confirmedBooking.status);
-    if (idx < 0 || idx >= TRIP_STATUS_STEPS.length - 1) return;
-    const nextStatus = TRIP_STATUS_STEPS[idx + 1];
-    onStatusChange(confirmedBooking.id, nextStatus);
-    setConfirmedBooking({
-      ...confirmedBooking,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    });
+  const handleSyncAndSendEmail = async () => {
+    if (!confirmedBooking) return;
+    const recipient = (postBookingEmailInput || confirmedBooking.passenger.email || '').trim();
+    if (!isValidEmailAddress(recipient)) {
+      setEmailNotice({
+        state: 'error',
+        message: 'Enter a valid client email address before sending the summary.',
+      });
+      return;
+    }
+
+    setIsSendingPostEmail(true);
+    try {
+      let activeUser = authUser;
+      let activeToken = getAccessToken();
+
+      if (!activeUser || !activeToken) {
+        const signedIn = await onGoogleSignIn();
+        if (!signedIn) {
+          setEmailNotice({
+            state: 'needs-auth',
+            recipient,
+            message: 'Sign-in was cancelled. Connect Google to send the booking summary email.',
+          });
+          return;
+        }
+        activeUser = signedIn.user;
+        activeToken = signedIn.accessToken;
+      }
+
+      let updated: BookingRecord = {
+        ...confirmedBooking,
+        passenger: { ...confirmedBooking.passenger, email: recipient },
+        emailRecipient: recipient,
+      };
+
+      if (!updated.syncedToCloud && activeUser.emailVerified) {
+        setCloudNotice({ state: 'saving' });
+        try {
+          updated = await saveBookingToFirestore(updated, activeUser, 'pending', recipient);
+          setCloudNotice({
+            state: 'saved',
+            message: 'Securely recorded in cloud database',
+          });
+          setConfirmedBooking(updated);
+          onBookingUpdated(updated);
+        } catch (err) {
+          console.error('Cloud booking sync failed:', err);
+          setCloudNotice({
+            state: 'error',
+            message: 'Could not sync to cloud database right now.',
+          });
+        }
+      }
+
+      setEmailNotice({ state: 'sending', recipient });
+      const { messageId } = await sendBookingSummaryEmail({
+        booking: updated,
+        recipientEmail: recipient,
+        accessToken: activeToken,
+      });
+
+      updated = {
+        ...updated,
+        emailStatus: 'sent',
+        emailRecipient: recipient,
+        emailMessageId: messageId,
+        emailError: undefined,
+      };
+      setConfirmedBooking(updated);
+      onBookingUpdated(updated);
+      setEmailNotice({
+        state: 'sent',
+        recipient,
+        message: `Booking summary email sent to ${recipient}`,
+      });
+
+      if (updated.syncedToCloud) {
+        try {
+          await updateBookingEmailStatusInFirestore(updated.id, 'sent', {
+            emailRecipient: recipient,
+            emailMessageId: messageId,
+          });
+        } catch (syncErr) {
+          console.error('Failed to update email status in Firestore:', syncErr);
+        }
+      }
+    } catch (err) {
+      if (err instanceof GmailAuthError) {
+        clearAccessToken();
+        setEmailNotice({
+          state: 'needs-auth',
+          recipient,
+          message: err.message,
+        });
+      } else {
+        setEmailNotice({
+          state: 'error',
+          recipient,
+          message: err instanceof Error ? err.message : 'Unable to send email right now.',
+        });
+      }
+    } finally {
+      setIsSendingPostEmail(false);
+    }
   };
 
   const quickSeatOptions = [1, 2, 3, 4, 6, 7, 12];
@@ -336,7 +658,7 @@ export function InlineCabResults({
               </span>
               <div>
                 <p className="text-[11px] font-bold tracking-[0.1em] text-emerald-700 uppercase">
-                  Cab Confirmed &amp; Saved
+                  Successfully Sent Request
                 </p>
                 <h4 className="font-display mt-0.5 text-xl font-extrabold text-[#0b1428] tabular-nums">
                   {confirmedBooking.id}
@@ -363,54 +685,149 @@ export function InlineCabResults({
             </div>
           </div>
 
-          <div className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3.5">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold tracking-[0.08em] text-slate-500 uppercase">
-                Live Trip Status
-              </span>
-              {confirmedBooking.status !== 'Completed' &&
-                confirmedBooking.status !== 'Cancelled' && (
-                  <button
-                    type="button"
-                    onClick={handleAdvanceStatus}
-                    className="text-[11.5px] font-bold text-[#b45309] hover:text-[#92400e] cursor-pointer"
-                  >
-                    Simulate next step
-                  </button>
-                )}
+          {/* External Cloud Record & Email Summary Delivery Status */}
+          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div
+              className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-[12.5px] ${
+                cloudNotice.state === 'saved'
+                  ? 'border-emerald-200 bg-white text-emerald-800'
+                  : cloudNotice.state === 'error'
+                    ? 'border-red-200 bg-red-50/70 text-red-800'
+                    : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              {cloudNotice.state === 'saving' ? (
+                <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#0b1428]" />
+              ) : cloudNotice.state === 'saved' ? (
+                <Database className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              ) : cloudNotice.state === 'error' ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              ) : (
+                <Database className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+              )}
+              <div className="min-w-0">
+                <div className="font-bold text-[#0b1428]">
+                  {cloudNotice.state === 'saving'
+                    ? 'Recording booking securely...'
+                    : cloudNotice.state === 'saved'
+                      ? 'Recorded in Cloud Database'
+                      : cloudNotice.state === 'error'
+                        ? 'Cloud Sync Needs Retry'
+                        : 'Saved Locally on This Device'}
+                </div>
+                <div className="text-[12px] text-slate-600">
+                  {cloudNotice.message ||
+                    'Sign in with Google to securely store customer booking records externally.'}
+                </div>
+              </div>
             </div>
-            <TripStatusTracker status={confirmedBooking.status} />
-          </div>
 
-          {(confirmedBooking.status === 'Driver Assigned' ||
-            confirmedBooking.status === 'On the Way') && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0b1428]/15 bg-[#0b1428] px-4 py-3.5 text-white">
-              <div className="flex items-center gap-3">
-                <span className="relative flex h-3 w-3 shrink-0">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#facc15] opacity-75" />
-                  <span className="relative inline-flex h-3 w-3 rounded-full bg-[#facc15]" />
-                </span>
-                <div>
-                  <div className="text-[11px] font-bold tracking-[0.08em] text-[#facc15] uppercase">
-                    Live GPS Tracking Active
+            <div
+              className={`flex flex-col gap-2 rounded-xl border px-3.5 py-3 text-[12.5px] ${
+                emailNotice.state === 'sent'
+                  ? 'border-emerald-200 bg-white text-emerald-800'
+                  : emailNotice.state === 'error'
+                    ? 'border-red-200 bg-red-50/70 text-red-800'
+                    : emailNotice.state === 'needs-auth'
+                      ? 'border-amber-200 bg-amber-50/80 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                {emailNotice.state === 'sending' ? (
+                  <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#0b1428]" />
+                ) : emailNotice.state === 'sent' ? (
+                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                ) : emailNotice.state === 'error' ? (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                ) : (
+                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#b45309]" />
+                )}
+                <div className="min-w-0">
+                  <div className="font-bold text-[#0b1428]">
+                    {emailNotice.state === 'sending'
+                      ? 'Sending Booking Summary Email...'
+                      : emailNotice.state === 'sent'
+                        ? 'Booking Summary Email Sent'
+                        : emailNotice.state === 'error'
+                          ? 'Email Delivery Failed'
+                          : 'Send Booking Summary Email'}
                   </div>
-                  <div className="text-[12.5px] text-slate-200">
-                    Track your cab moving along the live route with ETA &amp; speed telemetry.
+                  <div className="text-[12px] text-slate-600 break-words">
+                    {emailNotice.state === 'sending'
+                      ? `Delivering detailed trip summary to ${emailNotice.recipient}...`
+                      : emailNotice.state === 'sent'
+                        ? `Detailed summary delivered to ${emailNotice.recipient}.`
+                        : emailNotice.message ||
+                          'Enter a client email and connect Google to send the summary via Gmail.'}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenTracker?.(confirmedBooking.id)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#facc15] px-4 text-[12.5px] font-bold text-[#0b1428] transition-colors hover:bg-[#eab308] cursor-pointer"
-              >
-                <Navigation className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Open Live Map</span>
-              </button>
-            </div>
-          )}
 
-          <div className="mt-4 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 text-[13px] sm:grid-cols-3">
+              {emailNotice.state !== 'sent' && emailNotice.state !== 'sending' && (
+                <div className="flex flex-col gap-2 pt-1 sm:flex-row">
+                  <input
+                    type="email"
+                    value={postBookingEmailInput}
+                    onChange={(e) => setPostBookingEmailInput(e.target.value)}
+                    placeholder="client@example.com"
+                    aria-label="Client email address for booking summary"
+                    className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-[12.5px] text-[#0b1428] focus:border-[#0b1428] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingPostEmail || isSigningIn}
+                    onClick={handleSyncAndSendEmail}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#0b1428] px-3.5 text-[12px] font-bold text-white hover:bg-[#13203d] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <Mail className="h-3.5 w-3.5 text-[#facc15]" aria-hidden="true" />
+                    <span>
+                      {isSendingPostEmail
+                        ? 'Sending...'
+                        : hasGmailToken
+                          ? 'Send Summary Email'
+                          : 'Connect Google & Send'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-white p-4 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <div className="text-[10.5px] font-bold text-slate-400 uppercase">
+                Vehicle Details
+              </div>
+              <div className="mt-0.5 font-semibold text-[#0b1428]">
+                {confirmedBooking.vehicle.name}
+              </div>
+              <div className="text-[12px] text-slate-500">
+                {confirmedBooking.vehicle.models}
+              </div>
+              <div className="text-[11.5px] text-slate-500 tabular-nums">
+                {confirmedBooking.passengerCount}{' '}
+                {confirmedBooking.passengerCount === 1 ? 'Rider' : 'Riders'} (Max{' '}
+                {confirmedBooking.vehicle.seats} seats)
+              </div>
+            </div>
+            <div>
+              <div className="text-[10.5px] font-bold text-slate-400 uppercase">Route &amp; Time</div>
+              <div className="mt-0.5 font-semibold text-[#0b1428]">
+                {confirmedBooking.pickup} →{' '}
+                {confirmedBooking.tripType === 'local'
+                  ? confirmedBooking.localPackage || confirmedBooking.drop
+                  : confirmedBooking.drop}
+              </div>
+              <div className="text-[12px] text-slate-500 tabular-nums">
+                {confirmedBooking.pickupDate}
+                {confirmedBooking.returnDate ? ` → ${confirmedBooking.returnDate}` : ''} at{' '}
+                {confirmedBooking.pickupTime}
+              </div>
+              <div className="text-[11.5px] text-slate-500 tabular-nums">
+                {confirmedBooking.fareBreakdown.distanceKm} km · {confirmedBooking.duration}
+              </div>
+            </div>
             <div>
               <div className="text-[10.5px] font-bold text-slate-400 uppercase">
                 Primary Contact
@@ -424,6 +841,11 @@ export function InlineCabResults({
               <div className="text-[12px] text-slate-500 tabular-nums">
                 {confirmedBooking.passenger.phone}
               </div>
+              {confirmedBooking.passenger.email && (
+                <div className="text-[11.5px] text-slate-500 break-all">
+                  {confirmedBooking.passenger.email}
+                </div>
+              )}
               {confirmedBooking.passengers &&
                 confirmedBooking.passengers.slice(1).some((p) => p.name) && (
                   <div className="mt-1 text-[11.5px] text-slate-500">
@@ -436,26 +858,36 @@ export function InlineCabResults({
                 )}
             </div>
             <div>
-              <div className="text-[10.5px] font-bold text-slate-400 uppercase">Route &amp; Time</div>
-              <div className="mt-0.5 font-semibold text-[#0b1428]">
-                {confirmedBooking.pickup} → {confirmedBooking.drop}
-              </div>
-              <div className="text-[12px] text-slate-500 tabular-nums">
-                {confirmedBooking.pickupDate} at {confirmedBooking.pickupTime}
-              </div>
-            </div>
-            <div>
               <div className="text-[10.5px] font-bold text-slate-400 uppercase">Fare Breakdown</div>
-              <div className="mt-0.5 font-semibold text-[#0b1428] tabular-nums">
-                Base {formatINR(confirmedBooking.fareBreakdown.baseFare)}
-                {confirmedBooking.fareBreakdown.driverBatta > 0
-                  ? ` + Batta ${formatINR(confirmedBooking.fareBreakdown.driverBatta)}`
-                  : ''}
-                {confirmedBooking.fareBreakdown.nightCharge > 0
-                  ? ` + Night ${formatINR(confirmedBooking.fareBreakdown.nightCharge)}`
-                  : ''}
+              <div className="mt-0.5 space-y-0.5 text-[12px] tabular-nums">
+                <div className="flex justify-between gap-2 text-slate-600">
+                  <span>Base fare</span>
+                  <span className="font-semibold text-[#0b1428]">
+                    {formatINR(confirmedBooking.fareBreakdown.baseFare)}
+                  </span>
+                </div>
+                {confirmedBooking.fareBreakdown.driverBatta > 0 && (
+                  <div className="flex justify-between gap-2 text-slate-600">
+                    <span>Driver batta</span>
+                    <span className="font-semibold text-[#0b1428]">
+                      {formatINR(confirmedBooking.fareBreakdown.driverBatta)}
+                    </span>
+                  </div>
+                )}
+                {confirmedBooking.fareBreakdown.nightCharge > 0 && (
+                  <div className="flex justify-between gap-2 text-amber-800">
+                    <span>Night charge</span>
+                    <span className="font-semibold">
+                      {formatINR(confirmedBooking.fareBreakdown.nightCharge)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between gap-2 border-t border-slate-100 pt-1 text-[13px] font-extrabold text-[#0b1428]">
+                  <span>Total</span>
+                  <span>{formatINR(confirmedBooking.fareBreakdown.totalFare)}</span>
+                </div>
               </div>
-              <div className="text-[11.5px] text-slate-500">
+              <div className="mt-1 text-[11.5px] text-slate-500">
                 Tolls &amp; permits at actuals
               </div>
             </div>
@@ -738,7 +1170,7 @@ export function InlineCabResults({
               </div>
             </div>
 
-            {/* Dynamic per-passenger detail blocks: strictly Full Name, Age, Mobile Number */}
+            {/* Dynamic per-passenger detail blocks + Client Email for Summary Dispatch */}
             <div className="mt-4 space-y-2.5">
               {Array.from({ length: passengerCount }, (_, index) => {
                 const traveller = travellers[index] ?? { name: '', age: '', phone: '' };
@@ -762,7 +1194,13 @@ export function InlineCabResults({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.5fr)_100px_minmax(0,1.25fr)]">
+                    <div
+                      className={`grid grid-cols-1 gap-3 ${
+                        isPrimary
+                          ? 'sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_86px_minmax(0,1.15fr)_minmax(0,1.5fr)]'
+                          : 'sm:grid-cols-[minmax(0,1.5fr)_100px_minmax(0,1.25fr)]'
+                      }`}
+                    >
                       <div>
                         <label
                           htmlFor={`passenger-${num}-name`}
@@ -816,10 +1254,75 @@ export function InlineCabResults({
                           className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/40 px-3 text-[13.5px] font-medium text-[#0b1428] tabular-nums placeholder:text-slate-400 focus:border-[#0b1428] focus:bg-white focus:outline-none"
                         />
                       </div>
+
+                      {isPrimary && (
+                        <div>
+                          <label
+                            htmlFor="passenger-1-email"
+                            className="mb-1 block text-[10.5px] font-bold tracking-[0.06em] text-slate-500 uppercase"
+                          >
+                            Client Email{sendEmailOnConfirm && hasGmailToken ? ' *' : ''}
+                          </label>
+                          <input
+                            id="passenger-1-email"
+                            type="email"
+                            value={clientEmail}
+                            onChange={(e) => {
+                              setError('');
+                              setClientEmail(e.target.value);
+                            }}
+                            placeholder="client@example.com"
+                            className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/40 px-3 text-[13.5px] font-medium text-[#0b1428] placeholder:text-slate-400 focus:border-[#0b1428] focus:bg-white focus:outline-none"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
+            </div>
+
+            {/* Email Confirmation & Cloud Record Strip */}
+            <div className="mt-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3">
+              {authUser && hasGmailToken ? (
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={sendEmailOnConfirm}
+                      onChange={(e) => setSendEmailOnConfirm(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#0b1428]"
+                    />
+                    <span>
+                      Send detailed booking summary email to{' '}
+                      <strong className="text-[#0b1428]">
+                        {clientEmail.trim() || 'client email'}
+                      </strong>{' '}
+                      via <strong className="text-[#0b1428]">{authUser.email}</strong>
+                    </span>
+                  </label>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-semibold text-emerald-700">
+                    <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Cloud backup active</span>
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-2.5 text-[12.5px] text-slate-600">
+                    <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#b45309]" aria-hidden="true" />
+                    <span>
+                      Connect Google to automatically email the booking summary via Gmail and
+                      securely record customer bookings in the cloud database.
+                    </span>
+                  </div>
+                  <GoogleSignInButton
+                    onClick={() => void onGoogleSignIn()}
+                    isLoading={isSigningIn}
+                    label="Connect Google"
+                    className="h-9 shrink-0 px-3.5 text-[12.5px]"
+                  />
+                </div>
+              )}
             </div>
 
             {error && (
@@ -848,12 +1351,105 @@ export function InlineCabResults({
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 <span>
                   {isSubmitting
-                    ? 'Confirming...'
-                    : `Confirm Cab · ${formatINR(selectedOption.fare.totalFare)}`}
+                    ? 'Sending Request...'
+                    : `Send Request · ${formatINR(selectedOption.fare.totalFare)}`}
                 </span>
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Explicit Confirmation Modal before sending Gmail summary on user's behalf */}
+      {pendingConfirm && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#070d1b]/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-email-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingConfirm(null);
+          }}
+        >
+          <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold tracking-[0.1em] text-[#b45309] uppercase">
+                  Confirm Booking &amp; Email
+                </p>
+                <h4
+                  id="confirm-email-title"
+                  className="font-display mt-0.5 text-[18px] font-extrabold text-[#0b1428]"
+                >
+                  Send Booking Summary Email?
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                aria-label="Cancel confirmation"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-2.5 text-[13px] leading-relaxed text-slate-600">
+              Confirming will save this booking securely in your cloud account and send a
+              detailed booking summary email through your connected Gmail account:
+            </p>
+
+            <div className="mt-3.5 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-[12.5px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">To</span>
+                <span className="font-semibold text-[#0b1428] break-all">
+                  {pendingConfirm.clientEmail}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">From</span>
+                <span className="font-medium text-slate-700 break-all">
+                  {authUser?.email}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2 border-t border-slate-200/70 pt-2">
+                <span className="text-slate-500">Route</span>
+                <span className="font-semibold text-[#0b1428] text-right">
+                  {draft.pickup} → {draft.tripType === 'local' ? draft.localPackage : draft.drop}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Vehicle</span>
+                <span className="font-semibold text-[#0b1428]">
+                  {selectedOption.vehicle.name}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Total Fare</span>
+                <span className="font-extrabold text-[#0b1428] tabular-nums">
+                  {formatINR(selectedOption.fare.totalFare)}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void finalizeBooking(pendingConfirm)}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#facc15] px-5 text-[13px] font-bold text-[#0b1428] hover:bg-[#eab308] cursor-pointer"
+              >
+                <Mail className="h-4 w-4" aria-hidden="true" />
+                <span>Confirm &amp; Send Email</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

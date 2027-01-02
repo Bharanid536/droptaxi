@@ -1,3 +1,4 @@
+import { FLEET_PRICING } from '../config/fleetPricing';
 import { CONTACT_INFO, FLEET, ROUTES } from '../data/travelData';
 import type {
   BookingDraft,
@@ -179,7 +180,9 @@ export function updateBookingScheduleSync(
     if (item.id !== bookingId) return item;
     const fleetVehicle = FLEET.find((v) => v.id === item.vehicle.id);
     const isNightPickup = isNightTimeSlot(pickupTime);
-    const nightCharge = isNightPickup ? fleetVehicle?.nightCharge ?? 250 : 0;
+    const nightCharge = isNightPickup
+      ? fleetVehicle?.nightCharge ?? FLEET_PRICING.sedan.nightCharge
+      : 0;
     const updatedFare: FareBreakdown = {
       ...item.fareBreakdown,
       isNightPickup,
@@ -213,6 +216,16 @@ export function updateBookingStatusSync(
         }
       : item
   );
+  writeJson(BOOKINGS_STORAGE_KEY, next);
+  return next;
+}
+
+export function updateBookingRecordSync(updated: BookingRecord): BookingRecord[] {
+  const existing = listBookingsSync();
+  const exists = existing.some((item) => item.id === updated.id);
+  const next = exists
+    ? existing.map((item) => (item.id === updated.id ? updated : item))
+    : [updated, ...existing];
   writeJson(BOOKINGS_STORAGE_KEY, next);
   return next;
 }

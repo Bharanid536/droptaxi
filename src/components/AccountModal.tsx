@@ -21,13 +21,17 @@ import {
 } from '../types/travel';
 import { PickupTimePicker } from './PickupTimePicker';
 import { TripStatusTracker } from './TripStatusTracker';
+import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AccountModalProps {
   isOpen: boolean;
   signedInUser: string | null;
+  googleEmail?: string | null;
+  isSigningIn?: boolean;
   bookings: BookingRecord[];
   onClose: () => void;
   onSignIn: (phoneOrEmail: string) => void;
+  onGoogleSignIn: () => Promise<unknown>;
   onSignOut: () => void;
   onModifyBooking: (bookingId: string, pickupDate: string, pickupTime: string) => void;
   onStatusChange: (bookingId: string, status: TripStatus) => void;
@@ -40,9 +44,12 @@ type TripFilter = 'all' | 'upcoming' | 'completed' | 'cancelled';
 export function AccountModal({
   isOpen,
   signedInUser,
+  googleEmail,
+  isSigningIn = false,
   bookings,
   onClose,
   onSignIn,
+  onGoogleSignIn,
   onSignOut,
   onModifyBooking,
   onStatusChange,
@@ -149,43 +156,57 @@ export function AccountModal({
         </div>
 
         <div className="p-6">
-          {!signedInUser ? (
-            <form
-              onSubmit={handleLogin}
-              className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4"
-              noValidate
-            >
-              <label
-                htmlFor="login-identifier"
-                className="mb-1.5 block text-[12px] font-semibold text-slate-700"
-              >
-                Mobile Number or Email (optional local profile)
-              </label>
-              <div className="flex flex-col gap-2.5 sm:flex-row">
-                <input
-                  id="login-identifier"
-                  type="text"
-                  value={identifier}
-                  onChange={(e) => {
-                    setLoginError('');
-                    setIdentifier(e.target.value);
-                  }}
-                  placeholder="+91 98400 12345"
-                  className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-[13.5px] text-[#0b1428] focus:border-[#0b1428] focus:outline-none"
+          {!signedInUser && !googleEmail ? (
+            <div className="mb-6 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="text-[13px] font-bold text-[#0b1428]">
+                    Sync bookings &amp; enable summary emails
+                  </div>
+                  <p className="text-[12px] text-slate-600">
+                    Sign in with Google to save trips securely in the cloud and send booking
+                    confirmations via Gmail.
+                  </p>
+                </div>
+                <GoogleSignInButton
+                  onClick={() => void onGoogleSignIn()}
+                  isLoading={isSigningIn}
                 />
-                <button
-                  type="submit"
-                  className="inline-flex h-10 items-center justify-center rounded-lg bg-[#0b1428] px-5 text-[13px] font-semibold text-white hover:bg-[#13203d] cursor-pointer whitespace-nowrap"
-                >
-                  Continue
-                </button>
               </div>
-              {loginError && (
-                <p role="alert" className="mt-2 text-[12.5px] font-medium text-red-600">
-                  {loginError}
-                </p>
-              )}
-            </form>
+
+              <form onSubmit={handleLogin} className="border-t border-slate-200 pt-3" noValidate>
+                <label
+                  htmlFor="login-identifier"
+                  className="mb-1.5 block text-[11.5px] font-semibold text-slate-600"
+                >
+                  Or continue with an optional local profile
+                </label>
+                <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <input
+                    id="login-identifier"
+                    type="text"
+                    value={identifier}
+                    onChange={(e) => {
+                      setLoginError('');
+                      setIdentifier(e.target.value);
+                    }}
+                    placeholder="+91 98400 12345"
+                    className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-[13.5px] text-[#0b1428] focus:border-[#0b1428] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex h-10 items-center justify-center rounded-lg bg-[#0b1428] px-5 text-[13px] font-semibold text-white hover:bg-[#13203d] cursor-pointer whitespace-nowrap"
+                  >
+                    Continue
+                  </button>
+                </div>
+                {loginError && (
+                  <p role="alert" className="mt-2 text-[12.5px] font-medium text-red-600">
+                    {loginError}
+                  </p>
+                )}
+              </form>
+            </div>
           ) : (
             <div className="mb-5 flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -193,7 +214,7 @@ export function AccountModal({
                   <User className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <span className="truncate text-[13.5px] font-semibold text-[#0b1428]">
-                  {signedInUser}
+                  {googleEmail || signedInUser}
                 </span>
               </div>
               <button
@@ -284,6 +305,19 @@ export function AccountModal({
                             {(booking.passengerCount ?? 1) === 1 ? 'Rider' : 'Riders'}
                           </span>
                         </div>
+                        {(booking.syncedToCloud || booking.emailStatus === 'sent') && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                            {booking.syncedToCloud && (
+                              <span className="text-emerald-700">Cloud synced</span>
+                            )}
+                            {booking.emailStatus === 'sent' && (
+                              <span className="text-emerald-700">
+                                · Email sent
+                                {booking.emailRecipient ? ` to ${booking.emailRecipient}` : ''}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="text-right">

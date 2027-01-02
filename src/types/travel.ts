@@ -28,21 +28,28 @@ export interface RouteItem {
   baseFare: number;
   theme: RouteTheme;
   image: string;
+  originImage: string;
+  destinationImage: string;
 }
 
-export interface FleetVehicle {
-  id: string;
+export type FleetVehicleId = 'sedan' | 'ertiga' | 'innova' | 'tempo';
+
+export interface FleetPricingConfig {
+  oneWayPerKm: number;
+  roundTripPerKm: number;
+  driverBattaPerDay: number;
+  nightCharge: number;
+  localBase4Hr: number;
+}
+
+export interface FleetVehicle extends FleetPricingConfig {
+  id: FleetVehicleId;
   name: string;
   category: string;
   models: string;
   seats: number;
   bags: number;
   ac: boolean;
-  oneWayPerKm: number;
-  roundTripPerKm: number;
-  driverBattaPerDay: number;
-  nightCharge: number;
-  localBase4Hr: number;
   bestFor: string;
   image: string;
 }
@@ -185,6 +192,13 @@ export interface BookingRecord {
   };
   fareBreakdown: FareBreakdown;
   passenger: PassengerDetails;
+  ownerId?: string;
+  ownerEmail?: string;
+  syncedToCloud?: boolean;
+  emailStatus?: 'pending' | 'sent' | 'failed' | 'skipped';
+  emailRecipient?: string;
+  emailMessageId?: string;
+  emailError?: string;
 }
 
 export interface InquiryRecord {

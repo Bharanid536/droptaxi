@@ -1,0 +1,185 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(data) {
+      return isSignedIn() && data.ownerId == request.auth.uid;
+    }
+
+    function isOptionalString(data, key, minLen, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen);
+    }
+
+    function isValidVehicle(v) {
+      return v is map
+        && v.keys().hasAll(['id', 'name', 'models', 'seats'])
+        && v.keys().hasOnly(['id', 'name', 'models', 'seats'])
+        && v.id is string && v.id.size() >= 1 && v.id.size() <= 40
+        && v.name is string && v.name.size() >= 1 && v.name.size() <= 80
+        && v.models is string && v.models.size() >= 1 && v.models.size() <= 160
+        && v.seats is int && v.seats >= 1 && v.seats <= 30;
+    }
+
+    function isValidFareBreakdown(f) {
+      return f is map
+        && f.keys().hasAll([
+          'ratePerKm', 'distanceKm', 'totalDays', 'baseFare',
+          'driverBatta', 'nightCharge', 'isNightPickup', 'totalFare', 'note'
+        ])
+        && f.keys().hasOnly([
+          'ratePerKm', 'distanceKm', 'totalDays', 'baseFare',
+          'driverBatta', 'nightCharge', 'isNightPickup', 'totalFare', 'note'
+        ])
+        && (f.ratePerKm == null || (f.ratePerKm is number && f.ratePerKm >= 0 && f.ratePerKm <= 500))
+        && f.distanceKm is number && f.distanceKm >= 0 && f.distanceKm <= 20000
+        && f.totalDays is int && f.totalDays >= 1 && f.totalDays <= 365
+        && f.baseFare is number && f.baseFare >= 0 && f.baseFare <= 5000000
+        && f.driverBatta is number && f.driverBatta >= 0 && f.driverBatta <= 1000000
+        && f.nightCharge is number && f.nightCharge >= 0 && f.nightCharge <= 50000
+        && f.isNightPickup is bool
+        && f.totalFare is number && f.totalFare >= 0 && f.totalFare <= 6000000
+        && f.totalFare == f.baseFare + f.driverBatta + f.nightCharge
+        && f.note is string && f.note.size() <= 300;
+    }
+
+    function isValidPassenger(p) {
+      return p is map
+        && p.keys().hasAll(['name', 'phone', 'pickupAddress'])
+        && p.keys().hasOnly(['name', 'phone', 'pickupAddress', 'age', 'email'])
+        && p.name is string && p.name.size() >= 2 && p.name.size() <= 120
+        && p.phone is string && p.phone.size() >= 8 && p.phone.size() <= 25
+        && p.pickupAddress is string && p.pickupAddress.size() >= 1 && p.pickupAddress.size() <= 250
+        && isOptionalString(p, 'age', 1, 3)
+        && isOptionalString(p, 'email', 3, 254);
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ownerEmail', 'createdAt', 'updatedAt',
+          'status', 'tripType', 'pickup', 'drop', 'pickupDate', 'pickupTime',
+          'totalDays', 'distanceKm', 'duration', 'passengerCount',
+          'vehicle', 'fareBreakdown', 'passenger', 'emailStatus'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ownerEmail', 'createdAt', 'updatedAt',
+          'status', 'tripType', 'pickup', 'drop', 'pickupDate', 'pickupTime',
+          'totalDays', 'distanceKm', 'duration', 'passengerCount',
+          'vehicle', 'fareBreakdown', 'passenger', 'emailStatus',
+          'returnDate', 'airportDirection', 'flightNumber', 'localPackage',
+          'passengersSummary', 'emailRecipient', 'emailMessageId'
+        ])
+        && data.id is string && data.id.size() >= 4 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.status in ['Pending', 'Driver Assigned', 'On the Way', 'Completed', 'Cancelled']
+        && data.tripType in ['one-way', 'round-trip', 'airport', 'local']
+        && data.pickup is string && data.pickup.size() >= 1 && data.pickup.size() <= 200
+        && data.drop is string && data.drop.size() >= 1 && data.drop.size() <= 200
+        && data.pickupDate is string && data.pickupDate.size() >= 4 && data.pickupDate.size() <= 30
+        && data.pickupTime is string && data.pickupTime.size() >= 3 && data.pickupTime.size() <= 30
+        && data.totalDays is int && data.totalDays >= 1 && data.totalDays <= 365
+        && data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 20000
+        && data.duration is string && data.duration.size() >= 1 && data.duration.size() <= 80
+        && data.passengerCount is int && data.passengerCount >= 1 && data.passengerCount <= 20
+        && isValidVehicle(data.vehicle)
+        && isValidFareBreakdown(data.fareBreakdown)
+        && isValidPassenger(data.passenger)
+        && data.emailStatus in ['pending', 'sent', 'failed', 'skipped']
+        && isOptionalString(data, 'returnDate', 4, 30)
+        && (!('airportDirection' in data) || data.airportDirection in ['to-airport', 'from-airport'])
+        && isOptionalString(data, 'flightNumber', 1, 40)
+        && isOptionalString(data, 'localPackage', 1, 100)
+        && isOptionalString(data, 'passengersSummary', 0, 1200)
+        && isOptionalString(data, 'emailRecipient', 3, 254)
+        && isOptionalString(data, 'emailMessageId', 1, 128);
+    }
+
+    function hasImmutableBookingFields() {
+      return incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().tripType == existing().tripType
+        && incoming().pickup == existing().pickup
+        && incoming().drop == existing().drop
+        && incoming().vehicle == existing().vehicle;
+    }
+
+    function isNonTerminal(data) {
+      return data.status != 'Completed' && data.status != 'Cancelled';
+    }
+
+    function isScheduleUpdateAction() {
+      return isNonTerminal(existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pickupDate', 'pickupTime', 'fareBreakdown', 'updatedAt'])
+        && incoming().fareBreakdown.baseFare == existing().fareBreakdown.baseFare
+        && incoming().fareBreakdown.driverBatta == existing().fareBreakdown.driverBatta
+        && incoming().fareBreakdown.distanceKm == existing().fareBreakdown.distanceKm;
+    }
+
+    function isStatusUpdateAction() {
+      return isNonTerminal(existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+    }
+
+    function isEmailStatusUpdateAction() {
+      return isNonTerminal(existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['emailStatus', 'emailRecipient', 'emailMessageId', 'updatedAt']);
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isOwner(existing()) && isValidId(bookingId);
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().id == bookingId
+        && incoming().ownerEmail == request.auth.token.email
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && isOwner(existing())
+        && hasImmutableBookingFields()
+        && incoming().updatedAt == request.time
+        && (
+          isScheduleUpdateAction()
+          || isStatusUpdateAction()
+          || isEmailStatusUpdateAction()
+        );
+
+      allow delete: if false;
+    }
+  }
+}

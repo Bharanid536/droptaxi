@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { CheckCircle2 } from 'lucide-react';
 import { AboutSection } from './components/AboutSection';
@@ -22,9 +23,22 @@ import {
   getSavedUserSync,
   listBookingsSync,
   saveUserSync,
+  updateBookingRecordSync,
   updateBookingScheduleSync,
   updateBookingStatusSync,
 } from './services/api';
+import {
+  firebaseSignOut,
+  getAuthErrorFeedback,
+  googleSignIn,
+  initAuth,
+} from './services/firebase';
+import {
+  listUserBookingsFromFirestore,
+  updateBookingScheduleInFirestore,
+  updateBookingStatusInFirestore,
+} from './services/firestoreBookings';
+import { detectUserLocation } from './services/geolocation';
 import { resetTrackingState } from './services/trackingStorage';
 import type {
   BookingRecord,
@@ -65,8 +79,12 @@ export default function App() {
   const [legalDoc, setLegalDoc] = useState<'privacy' | 'terms' | null>(null);
   const [bookings, setBookings] = useState<BookingRecord[]>(() => listBookingsSync());
   const [signedInUser, setSignedInUser] = useState<string | null>(() => getSavedUserSync());
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [hasGmailToken, setHasGmailToken] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [detectedCity, setDetectedCity] = useState<string | null>(null);
   const [trackingBookingId, setTrackingBookingId] = useState<string | null>(() => {
     const savedId = readSavedTrackingId();
     if (!savedId) return null;
@@ -78,6 +96,47 @@ export default function App() {
     );
     return match ? match.id : null;
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    detectUserLocation().then((result) => {
+      if (cancelled) return;
+      if (result.status === 'detected') {
+        setDetectedCity(result.city);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = initAuth((user, accessToken) => {
+      setAuthUser(user);
+      setHasGmailToken(Boolean(accessToken));
+      if (user?.email) {
+        setSignedInUser(user.email);
+        void listUserBookingsFromFirestore(user.uid)
+          .then((cloudRecords) => {
+            setBookings((localPrev) => {
+              const cloudIds = new Set(cloudRecords.map((b) => b.id));
+              const merged = [
+                ...cloudRecords,
+                ...localPrev.filter((b) => !cloudIds.has(b.id)),
+              ];
+              return merged.sort(
+                (a, b) =>
+                  new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+              );
+            });
+          })
+          .catch((err) => {
+            console.error('Failed to load cloud bookings:', err);
+          });
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     const handleQuota = () => setQuotaExceeded(true);
@@ -127,10 +186,14 @@ export default function App() {
   };
 
   const handleBookPlace = (place: PopularPlace) => {
+    const pickupCity =
+      detectedCity && detectedCity.toLowerCase() !== place.name.toLowerCase()
+        ? detectedCity
+        : place.fromCity;
     setActiveTab('one-way');
     setPrefillSignal({
       version: Date.now(),
-      pickup: place.fromCity,
+      pickup: pickupCity,
       drop: place.name,
       tripType: 'one-way',
       autoSearch: true,
@@ -148,8 +211,45 @@ export default function App() {
   };
 
   const handleConfirmBooking = (booking: BookingRecord) => {
-    setBookings((prev) => [booking, ...prev]);
+    setBookings((prev) => [booking, ...prev.filter((b) => b.id !== booking.id)]);
     showToast(`Booking ${booking.id} saved to My Trips.`);
+  };
+
+  const handleBookingUpdated = (updated: BookingRecord) => {
+    const next = updateBookingRecordSync(updated);
+    setBookings(next);
+  };
+
+  const handleGoogleSignIn = async (): Promise<{
+    user: User;
+    accessToken: string;
+  } | null> => {
+    if (isSigningIn) return null;
+    setIsSigningIn(true);
+    try {
+      const result = await googleSignIn();
+      if (!result) {
+        showToast('Google sign-in window was closed before completing.');
+        return null;
+      }
+      setAuthUser(result.user);
+      setHasGmailToken(true);
+      if (result.user.email) {
+        saveUserSync(result.user.email);
+        setSignedInUser(result.user.email);
+      }
+      showToast(`Connected Google account (${result.user.email ?? 'signed in'}).`);
+      return result;
+    } catch (err) {
+      const feedback = getAuthErrorFeedback(err);
+      if (!feedback.isCancelled) {
+        console.error('Google sign-in error:', err);
+      }
+      showToast(feedback.message);
+      return null;
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   const handleModifyBooking = (
@@ -159,12 +259,27 @@ export default function App() {
   ) => {
     const next = updateBookingScheduleSync(bookingId, pickupDate, pickupTime);
     setBookings(next);
+    const updated = next.find((b) => b.id === bookingId);
+    if (updated?.syncedToCloud && authUser) {
+      void updateBookingScheduleInFirestore(
+        bookingId,
+        pickupDate,
+        pickupTime,
+        updated.fareBreakdown
+      ).catch((err) => console.error('Failed to sync schedule update:', err));
+    }
     showToast(`Updated schedule for ${bookingId}.`);
   };
 
   const handleStatusChange = (bookingId: string, status: TripStatus) => {
     const next = updateBookingStatusSync(bookingId, status);
     setBookings(next);
+    const updated = next.find((b) => b.id === bookingId);
+    if (updated?.syncedToCloud && authUser) {
+      void updateBookingStatusInFirestore(bookingId, status).catch((err) =>
+        console.error('Failed to sync status update:', err)
+      );
+    }
     if (status === 'Driver Assigned' || status === 'On the Way') {
       setAccountOpen(false);
       setTrackingBookingId(bookingId);
@@ -201,6 +316,9 @@ export default function App() {
   const handleSignOut = () => {
     saveUserSync(null);
     setSignedInUser(null);
+    setAuthUser(null);
+    setHasGmailToken(false);
+    void firebaseSignOut().catch((err) => console.error('Sign-out error:', err));
   };
 
   const trackingBooking = useMemo(
@@ -241,9 +359,15 @@ export default function App() {
       <main>
         <HeroBooking
           activeTab={activeTab}
+          detectedCity={detectedCity}
           prefillSignal={prefillSignal}
+          authUser={authUser}
+          hasGmailToken={hasGmailToken}
+          isSigningIn={isSigningIn}
+          onGoogleSignIn={handleGoogleSignIn}
           onTabChange={setActiveTab}
           onBookingConfirmed={handleConfirmBooking}
+          onBookingUpdated={handleBookingUpdated}
           onStatusChange={handleStatusChange}
           onTrackTrip={handleTrackTrip}
         />
@@ -274,9 +398,12 @@ export default function App() {
       <AccountModal
         isOpen={accountOpen}
         signedInUser={signedInUser}
+        googleEmail={authUser?.email ?? null}
+        isSigningIn={isSigningIn}
         bookings={bookings}
         onClose={() => setAccountOpen(false)}
         onSignIn={handleSignIn}
+        onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
         onModifyBooking={handleModifyBooking}
         onStatusChange={handleStatusChange}

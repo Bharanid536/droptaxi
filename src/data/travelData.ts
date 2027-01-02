@@ -9,6 +9,8 @@ import type {
   ServiceItem,
   TestimonialItem,
 } from '../types/travel';
+import { FLEET_PRICING } from '../config/fleetPricing';
+export { FLEET_PRICING };
 import fleetSedanImg from '../assets/images/fleet_ac_sedan_1798282964353.jpg';
 import fleetSuvImg from '../assets/images/fleet_ac_suv_1798282964879.jpg';
 import fleetInnovaImg from '../assets/images/fleet_innova_crysta_1798282965685.jpg';
@@ -19,6 +21,35 @@ import pondicherryCoastImg from '../assets/images/route_pondicherry_coast_179826
 import ootyHillsImg from '../assets/images/route_ooty_hills_1798263246276.jpg';
 import maduraiHeritageImg from '../assets/images/route_madurai_heritage_1798263248012.jpg';
 import coimbatoreGhatsImg from '../assets/images/route_coimbatore_ghats_1798263249341.jpg';
+import placePondicherryImg from '../assets/images/place_pondicherry_1798619303964.jpg';
+import placeOotyImg from '../assets/images/place_ooty_1798619303913.jpg';
+import placeTirupatiImg from '../assets/images/place_tirupati_1798619303971.jpg';
+import placeRameshwaramImg from '../assets/images/place_rameshwaram_1798619303346.jpg';
+import placeKodaikanalImg from '../assets/images/place_kodaikanal_1798619303082.jpg';
+import placeCoorgImg from '../assets/images/place_coorg_1798619303884.jpg';
+import cityChennaiImg from '../assets/images/city_chennai_1798619328042.jpg';
+import cityBangaloreImg from '../assets/images/city_bangalore_1798619327673.jpg';
+import cityCoimbatoreImg from '../assets/images/city_coimbatore_1798619327304.jpg';
+import cityMaduraiImg from '../assets/images/city_madurai_1798619326928.jpg';
+import cityTrichyImg from '../assets/images/city_trichy_1798619328091.jpg';
+import cityVelloreImg from '../assets/images/city_vellore_1798619328910.jpg';
+import cityMysoreImg from '../assets/images/city_mysore_1798619329205.jpg';
+
+export const CITY_LANDMARK_IMAGES: Record<string, string> = {
+  Chennai: cityChennaiImg,
+  Bangalore: cityBangaloreImg,
+  Coimbatore: cityCoimbatoreImg,
+  Madurai: cityMaduraiImg,
+  Pondicherry: placePondicherryImg,
+  Trichy: cityTrichyImg,
+  Vellore: cityVelloreImg,
+  Mysore: cityMysoreImg,
+  Coorg: placeCoorgImg,
+  Ooty: placeOotyImg,
+  Tirupati: placeTirupatiImg,
+  Rameshwaram: placeRameshwaramImg,
+  Kodaikanal: placeKodaikanalImg,
+};
 
 export const TRAVEL_IMAGES = {
   heroHighway: heroHighwayImg,
@@ -173,7 +204,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 348,
     baseFare: 3899,
     theme: 'highway',
-    image: TRAVEL_IMAGES.bangaloreHighway,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Bangalore,
+    image: CITY_LANDMARK_IMAGES.Bangalore,
   },
   {
     id: 'chn-pdy',
@@ -184,7 +217,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 155,
     baseFare: 1999,
     theme: 'coast',
-    image: TRAVEL_IMAGES.pondicherryCoast,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Pondicherry,
+    image: CITY_LANDMARK_IMAGES.Pondicherry,
   },
   {
     id: 'chn-cbe',
@@ -195,7 +230,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 505,
     baseFare: 5499,
     theme: 'highway',
-    image: TRAVEL_IMAGES.coimbatoreGhats,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Coimbatore,
+    image: CITY_LANDMARK_IMAGES.Coimbatore,
   },
   {
     id: 'chn-mdu',
@@ -206,7 +243,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 462,
     baseFare: 4999,
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Madurai,
+    image: CITY_LANDMARK_IMAGES.Madurai,
   },
   {
     id: 'chn-trz',
@@ -217,7 +256,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 332,
     baseFare: 3699,
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Trichy,
+    image: CITY_LANDMARK_IMAGES.Trichy,
   },
   {
     id: 'chn-vel',
@@ -228,7 +269,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 140,
     baseFare: 1799,
     theme: 'highway',
-    image: TRAVEL_IMAGES.coimbatoreGhats,
+    originImage: CITY_LANDMARK_IMAGES.Chennai,
+    destinationImage: CITY_LANDMARK_IMAGES.Vellore,
+    image: CITY_LANDMARK_IMAGES.Vellore,
   },
   // From Bangalore (6)
   {
@@ -240,7 +283,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 348,
     baseFare: 3899,
     theme: 'highway',
-    image: TRAVEL_IMAGES.bangaloreHighway,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Chennai,
+    image: CITY_LANDMARK_IMAGES.Chennai,
   },
   {
     id: 'blr-mys',
@@ -251,7 +296,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 145,
     baseFare: 1899,
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Mysore,
+    image: CITY_LANDMARK_IMAGES.Mysore,
   },
   {
     id: 'blr-crg',
@@ -262,7 +309,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 265,
     baseFare: 3499,
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Coorg,
+    image: CITY_LANDMARK_IMAGES.Coorg,
   },
   {
     id: 'blr-oot',
@@ -273,7 +322,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 275,
     baseFare: 3999,
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Ooty,
+    image: CITY_LANDMARK_IMAGES.Ooty,
   },
   {
     id: 'blr-cbe',
@@ -284,7 +335,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 365,
     baseFare: 4299,
     theme: 'highway',
-    image: TRAVEL_IMAGES.coimbatoreGhats,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Coimbatore,
+    image: CITY_LANDMARK_IMAGES.Coimbatore,
   },
   {
     id: 'blr-tpt',
@@ -295,7 +348,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 250,
     baseFare: 3199,
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    originImage: CITY_LANDMARK_IMAGES.Bangalore,
+    destinationImage: CITY_LANDMARK_IMAGES.Tirupati,
+    image: CITY_LANDMARK_IMAGES.Tirupati,
   },
   // From Coimbatore (3)
   {
@@ -307,7 +362,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 86,
     baseFare: 1999,
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    originImage: CITY_LANDMARK_IMAGES.Coimbatore,
+    destinationImage: CITY_LANDMARK_IMAGES.Ooty,
+    image: CITY_LANDMARK_IMAGES.Ooty,
   },
   {
     id: 'cbe-chn',
@@ -318,7 +375,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 505,
     baseFare: 5499,
     theme: 'highway',
-    image: TRAVEL_IMAGES.bangaloreHighway,
+    originImage: CITY_LANDMARK_IMAGES.Coimbatore,
+    destinationImage: CITY_LANDMARK_IMAGES.Chennai,
+    image: CITY_LANDMARK_IMAGES.Chennai,
   },
   {
     id: 'cbe-mdu',
@@ -329,7 +388,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 215,
     baseFare: 2699,
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    originImage: CITY_LANDMARK_IMAGES.Coimbatore,
+    destinationImage: CITY_LANDMARK_IMAGES.Madurai,
+    image: CITY_LANDMARK_IMAGES.Madurai,
   },
   // From Madurai (3)
   {
@@ -341,7 +402,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 172,
     baseFare: 2299,
     theme: 'coast',
-    image: TRAVEL_IMAGES.pondicherryCoast,
+    originImage: CITY_LANDMARK_IMAGES.Madurai,
+    destinationImage: CITY_LANDMARK_IMAGES.Rameshwaram,
+    image: CITY_LANDMARK_IMAGES.Rameshwaram,
   },
   {
     id: 'mdu-kod',
@@ -352,7 +415,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 120,
     baseFare: 2199,
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    originImage: CITY_LANDMARK_IMAGES.Madurai,
+    destinationImage: CITY_LANDMARK_IMAGES.Kodaikanal,
+    image: CITY_LANDMARK_IMAGES.Kodaikanal,
   },
   {
     id: 'mdu-chn',
@@ -363,7 +428,9 @@ export const ROUTES: RouteItem[] = [
     distanceKm: 462,
     baseFare: 4999,
     theme: 'highway',
-    image: TRAVEL_IMAGES.bangaloreHighway,
+    originImage: CITY_LANDMARK_IMAGES.Madurai,
+    destinationImage: CITY_LANDMARK_IMAGES.Chennai,
+    image: CITY_LANDMARK_IMAGES.Chennai,
   },
 ];
 
@@ -376,11 +443,7 @@ export const FLEET: FleetVehicle[] = [
     seats: 4,
     bags: 3,
     ac: true,
-    oneWayPerKm: 13,
-    roundTripPerKm: 12,
-    driverBattaPerDay: 400,
-    nightCharge: 250,
-    localBase4Hr: 1299,
+    ...FLEET_PRICING.sedan,
     bestFor: 'Solo riders, couples & airport runs',
     image: fleetSedanImg,
   },
@@ -392,11 +455,7 @@ export const FLEET: FleetVehicle[] = [
     seats: 6,
     bags: 4,
     ac: true,
-    oneWayPerKm: 18,
-    roundTripPerKm: 16,
-    driverBattaPerDay: 450,
-    nightCharge: 300,
-    localBase4Hr: 1799,
+    ...FLEET_PRICING.ertiga,
     bestFor: 'Families with luggage & weekend trips',
     image: fleetSuvImg,
   },
@@ -408,11 +467,7 @@ export const FLEET: FleetVehicle[] = [
     seats: 7,
     bags: 5,
     ac: true,
-    oneWayPerKm: 22,
-    roundTripPerKm: 20,
-    driverBattaPerDay: 500,
-    nightCharge: 350,
-    localBase4Hr: 2299,
+    ...FLEET_PRICING.innova,
     bestFor: 'Corporate travel & long highway drives',
     image: fleetInnovaImg,
   },
@@ -424,11 +479,7 @@ export const FLEET: FleetVehicle[] = [
     seats: 12,
     bags: 10,
     ac: true,
-    oneWayPerKm: 28,
-    roundTripPerKm: 25,
-    driverBattaPerDay: 600,
-    nightCharge: 500,
-    localBase4Hr: 3499,
+    ...FLEET_PRICING.tempo,
     bestFor: 'Group tours, weddings & temple circuits',
     image: fleetTempoImg,
   },
@@ -500,7 +551,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 1999,
     tagline: 'French Quarter cafés, Promenade Beach & scenic ECR coastal drive.',
     theme: 'coast',
-    image: TRAVEL_IMAGES.pondicherryCoast,
+    image: CITY_LANDMARK_IMAGES.Pondicherry,
   },
   {
     id: 'ooty',
@@ -513,7 +564,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 1999,
     tagline: 'Nilgiri tea estates, botanical gardens & misty hairpin climbs.',
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    image: CITY_LANDMARK_IMAGES.Ooty,
   },
   {
     id: 'tirupati',
@@ -526,7 +577,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 2199,
     tagline: 'Direct darshan drops and same-day return trips with early pickups.',
     theme: 'highway',
-    image: TRAVEL_IMAGES.maduraiHeritage,
+    image: CITY_LANDMARK_IMAGES.Tirupati,
   },
   {
     id: 'kodaikanal',
@@ -539,7 +590,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 2199,
     tagline: 'Pine forests, Kodaikanal Lake & peaceful hilltop viewpoints.',
     theme: 'hill',
-    image: TRAVEL_IMAGES.coimbatoreGhats,
+    image: CITY_LANDMARK_IMAGES.Kodaikanal,
   },
   {
     id: 'rameshwaram',
@@ -552,7 +603,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 2299,
     tagline: 'Iconic Pamban Bridge crossing, Dhanushkodi shore & Ramanathaswamy Temple.',
     theme: 'coast',
-    image: TRAVEL_IMAGES.pondicherryCoast,
+    image: CITY_LANDMARK_IMAGES.Rameshwaram,
   },
   {
     id: 'coorg',
@@ -565,7 +616,7 @@ export const POPULAR_PLACES: PopularPlace[] = [
     startingFare: 3499,
     tagline: 'Coffee plantations, Abbey Falls & cool Western Ghats escapes.',
     theme: 'hill',
-    image: TRAVEL_IMAGES.ootyHills,
+    image: CITY_LANDMARK_IMAGES.Coorg,
   },
 ];
 

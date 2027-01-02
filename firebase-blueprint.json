@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "Booking": {
+      "title": "Booking",
+      "description": "A customer taxi booking record securely stored under the authenticated owner's account, including vehicle details, route, schedule, fare breakdown, and confirmation email delivery metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique booking reference ID (e.g. AVT-2026-ABCD)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user who created the booking."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google email address of the booking owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the booking was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the booking was last updated."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Driver Assigned", "On the Way", "Completed", "Cancelled"],
+          "description": "Current lifecycle status of the booking."
+        },
+        "tripType": {
+          "type": "string",
+          "enum": ["one-way", "round-trip", "airport", "local"],
+          "description": "Selected trip service category."
+        },
+        "pickup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Pickup city or location."
+        },
+        "drop": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Drop city, destination, or local package label."
+        },
+        "pickupDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 30,
+          "description": "Scheduled pickup date string."
+        },
+        "returnDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 30,
+          "description": "Optional return date for round-trip bookings."
+        },
+        "pickupTime": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 30,
+          "description": "Scheduled pickup time string."
+        },
+        "totalDays": {
+          "type": "integer",
+          "description": "Total billing days for the trip."
+        },
+        "airportDirection": {
+          "type": "string",
+          "enum": ["to-airport", "from-airport"],
+          "description": "Optional direction for airport transfer trips."
+        },
+        "flightNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Optional flight number for airport transfers."
+        },
+        "localPackage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Optional package label for local hourly rentals."
+        },
+        "distanceKm": {
+          "type": "number",
+          "description": "Estimated billable distance in kilometers."
+        },
+        "duration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Estimated travel duration text."
+        },
+        "passengerCount": {
+          "type": "integer",
+          "description": "Total number of passengers traveling."
+        },
+        "passengersSummary": {
+          "type": "string",
+          "maxLength": 1200,
+          "description": "Bounded formatted summary of additional travellers."
+        },
+        "vehicle": {
+          "type": "object",
+          "description": "Selected vehicle class details (id, name, models, seats)."
+        },
+        "fareBreakdown": {
+          "type": "object",
+          "description": "Itemized fare breakdown (ratePerKm, distanceKm, totalDays, baseFare, driverBatta, nightCharge, isNightPickup, totalFare, note)."
+        },
+        "passenger": {
+          "type": "object",
+          "description": "Primary passenger contact PII (name, phone, pickupAddress, optional age, optional email)."
+        },
+        "emailStatus": {
+          "type": "string",
+          "enum": ["pending", "sent", "failed", "skipped"],
+          "description": "Delivery status of the booking confirmation email."
+        },
+        "emailRecipient": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Client email address targeted for the summary email."
+        },
+        "emailMessageId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Gmail message ID returned upon successful send."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "ownerEmail",
+        "createdAt",
+        "updatedAt",
+        "status",
+        "tripType",
+        "pickup",
+        "drop",
+        "pickupDate",
+        "pickupTime",
+        "totalDays",
+        "distanceKm",
+        "duration",
+        "passengerCount",
+        "vehicle",
+        "fareBreakdown",
+        "passenger",
+        "emailStatus"
+      ]
+    }
+  },
+  "firestore": {
+    "/bookings/{bookingId}": {
+      "schema": {
+        "$ref": "#/entities/Booking"
+      },
+      "description": "Owner-isolated taxi booking records containing passenger PII, vehicle details, route, schedule, fare breakdown, and confirmation email delivery state."
+    }
+  }
+}
